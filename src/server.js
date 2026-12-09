@@ -91,6 +91,8 @@ app.listen(PORT, () => {
 });
 
 const cron = require("node-cron");
+const { createNotificationDeliveries } = require("./services/notificationDeliveries.cjs");
+const reminderDeliveries = createNotificationDeliveries(pool);
 
 // =============================
 // 🔔 RECORDATORIOS TRAINER
@@ -100,6 +102,7 @@ const cron = require("node-cron");
 cron.schedule("* * * * *", async () => {
 
   try {
+    await reminderDeliveries.expireStale("trainer");
 
     // =============================
     // 1️⃣ BUSCAR SESIONES INTERNAMENTE
@@ -255,7 +258,10 @@ cron.schedule("* * * * *", async () => {
         // =============================
         // 4️⃣ ENVIAR PUSH
         // =============================
-        await admin.messaging().send({
+        const delivery = await reminderDeliveries.deliver({
+          kind: "trainer",
+          key: `trainer:${s.id}`,
+          send: () => admin.messaging().send({
 
           token: s.fcm_token,
 
@@ -290,7 +296,9 @@ cron.schedule("* * * * *", async () => {
               },
             },
           },
+        })
         });
+        if (delivery.state !== "accepted") continue;
 
         // =============================
         // 5️⃣ MARCAR SOLO SI FIREBASE OK
@@ -305,7 +313,7 @@ cron.schedule("* * * * *", async () => {
           [s.id]
         );
 
-        console.log(
+        if (delivery.sentNow) console.log(
           "✅ Recordatorio trainer enviado:",
           s.id
         );
@@ -341,6 +349,7 @@ cron.schedule("* * * * *", async () => {
 cron.schedule("* * * * *", async () => {
 
   try {
+    await reminderDeliveries.expireStale("membership");
 
     // =============================
     // 1️⃣ BUSCAR CLIENTES PRÓXIMOS A VENCER
@@ -421,7 +430,7 @@ cron.schedule("* * * * *", async () => {
 
     for (const client of clients) {
 
-      let logId = null;
+
 
       try {
 
@@ -487,44 +496,7 @@ cron.schedule("* * * * *", async () => {
         // EVITA DUPLICADOS
         // =============================
 
-        const { rows: logRows } =
-          await pool.query(
-            `
-            INSERT INTO membership_reminder_logs
-            (
-              user_id,
-              company_id,
-              membership_end,
-              reminder_days
-            )
-            VALUES ($1,$2,$3,$4)
-
-            ON CONFLICT
-            (
-              user_id,
-              company_id,
-              membership_end,
-              reminder_days
-            )
-            DO NOTHING
-
-            RETURNING id
-            `,
-            [
-              client.user_id,
-              client.company_id,
-              client.membership_end,
-              daysLeft
-            ]
-          );
-
-        // Otro proceso ya lo envió
-        // o ya fue enviado anteriormente.
-        if (logRows.length === 0) {
-          continue;
-        }
-
-        logId = logRows[0].id;
+        // La reserva persistente y la reserva anterior se gestionan en el servicio.
 
         // =============================
         // 4️⃣ TEXTO DEL RECORDATORIO
@@ -563,7 +535,11 @@ cron.schedule("* * * * *", async () => {
         // 5️⃣ ENVIAR PUSH
         // =============================
 
-        await admin.messaging().send({
+        const delivery = await reminderDeliveries.deliver({
+          kind: "membership",
+          key: `membership:${client.company_id}:${client.user_id}:${client.membership_end}:${daysLeft}`,
+          legacy: [client.user_id, client.company_id, client.membership_end, daysLeft],
+          send: () => admin.messaging().send({
 
           token: client.fcm_token,
 
@@ -615,7 +591,9 @@ cron.schedule("* * * * *", async () => {
 
           },
 
+        })
         });
+        if (!delivery.sentNow) continue;
 
         console.log(
           "✅ Recordatorio membresía enviado:",
@@ -624,38 +602,7 @@ cron.schedule("* * * * *", async () => {
         );
 
       } catch (sendError) {
-
-        // =============================
-        // SI FIREBASE FALLÓ,
-        // LIBERAR EL REGISTRO
-        // PARA PODER REINTENTAR
-        // =============================
-
-        if (logId) {
-
-          try {
-
-            await pool.query(
-              `
-              DELETE FROM membership_reminder_logs
-              WHERE id = $1
-              `,
-              [logId]
-            );
-
-          } catch (cleanupError) {
-            console.error(
-              "[MEMBERSHIP REMINDER CLEANUP ERROR]",
-              {
-                logId,
-                code: cleanupError.code || "UNKNOWN",
-                message: cleanupError.message
-              }
-            );
-          }
-
-        }
-
+        // El servicio conserva el estado si el resultado es incierto.
         console.error(
           "❌ ERROR RECORDATORIO MEMBRESÍA:",
           client.user_id,
