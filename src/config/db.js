@@ -8,4 +8,14 @@ const pool = new Pool({
   }
 });
 
+// Evitar la caída de Node.js por errores
+// en conexiones inactivas de PostgreSQL.
+pool.on("error", (err) => {
+  console.error("[POSTGRES POOL ERROR]", {
+    code: err.code || "UNKNOWN",
+    message: err.message,
+    timestamp: new Date().toISOString()
+  });
+});
+
 module.exports = { pool };
