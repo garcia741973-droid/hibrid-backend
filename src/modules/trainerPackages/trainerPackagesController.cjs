@@ -94,7 +94,22 @@ exports.getPackages = async (req, res) => {
 // 🔥 ASIGNAR PAQUETE A CLIENTE
 // =============================
 exports.assignPackage = async (req, res) => {
-  const client = await pool.connect();
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    console.error("[HIBRID DB ACQUIRE]", err.code || "UNKNOWN", err.message);
+    return res.status(503).json({
+      error: "Base de datos temporalmente no disponible. Intenta mas tarde."
+    });
+  }
+
+  let discardClient = false;
+  const onClientError = (err) => {
+    discardClient = true;
+    console.error("[HIBRID DB CLIENT]", err.code || "UNKNOWN", err.message);
+  };
+  client.on("error", onClientError);
 
   try {
     await client.query('BEGIN');
@@ -165,15 +180,26 @@ exports.assignPackage = async (req, res) => {
     res.json(rows[0]);
 
   } catch (err) {
-
-    await client.query('ROLLBACK');
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      discardClient = true;
+      console.error("[HIBRID DB ROLLBACK]", rollbackError.code || "UNKNOWN", rollbackError.message);
+      if (!res.headersSent) {
+        return res.status(503).json({
+          error: "No se pudo confirmar el resultado. Verifica la operacion antes de repetirla."
+        });
+      }
+      return;
+    }
 
     res.status(400).json({
       error: err.message
     });
 
   } finally {
-    client.release();
+    client.removeListener("error", onClientError);
+    client.release(discardClient);
   }
 };
 
