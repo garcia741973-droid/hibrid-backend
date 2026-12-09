@@ -97,7 +97,7 @@ const cron = require("node-cron");
 // CONSULTA INTERNA - SIN HTTP
 // =============================
 
-cron.schedule("0 * * * *", async () => {
+cron.schedule("* * * * *", async () => {
 
   try {
 
@@ -145,6 +145,17 @@ cron.schedule("0 * * * *", async () => {
       WHERE ts.status = 'scheduled'
 
         AND ts.reminder_sent = false
+        AND COALESCE(ts.reminder_minutes, 60) > 0
+        AND ts.session_date >= (
+          CURRENT_TIMESTAMP AT TIME ZONE
+          COALESCE(c.timezone, 'America/La_Paz')
+        )::date
+        AND ts.session_date <= (
+          CURRENT_TIMESTAMP AT TIME ZONE
+          COALESCE(c.timezone, 'America/La_Paz')
+        )::date + (
+          COALESCE(ts.reminder_minutes, 60) / 1440 + 1
+        )
 
         AND ts.client_id IS NOT NULL
 
@@ -317,6 +328,9 @@ cron.schedule("0 * * * *", async () => {
     );
   }
 
+}, {
+  name: "trainer-reminders",
+  noOverlap: true
 });
 
 // =============================
@@ -629,7 +643,16 @@ cron.schedule("* * * * *", async () => {
               [logId]
             );
 
-          } catch (_) {}
+          } catch (cleanupError) {
+            console.error(
+              "[MEMBERSHIP REMINDER CLEANUP ERROR]",
+              {
+                logId,
+                code: cleanupError.code || "UNKNOWN",
+                message: cleanupError.message
+              }
+            );
+          }
 
         }
 
@@ -650,6 +673,9 @@ cron.schedule("* * * * *", async () => {
 
   }
 
+}, {
+  name: "membership-reminders",
+  noOverlap: true
 });
 
 const membershipRoutes = require('./routes/membership.cjs');
