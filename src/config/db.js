@@ -3,6 +3,13 @@ require("dotenv").config();
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+
+  max: 10,
+  connectionTimeoutMillis: 5000,
+  idleTimeoutMillis: 10000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 5000,
+
   ssl: {
     rejectUnauthorized: false
   }
